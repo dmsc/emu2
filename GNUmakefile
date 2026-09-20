@@ -7,6 +7,7 @@ PREFIX?=/usr
 include platform.mk
 
 OBJS=\
+ bus.o\
  codepage.o\
  cpu.o\
  dbg.o\
@@ -16,6 +17,7 @@ OBJS=\
  keyb.o\
  loader.o\
  main.o\
+ sysbios.o\
  timer.o\
  utils.o\
  video.o\
@@ -46,8 +48,10 @@ uninstall:
 	rm -f $(DESTDIR)${PREFIX}/bin/emu2
 
 # Generated with gcc -MM src/*.c
+obj/bus.o: src/bus.c src/bus.h src/devices.def src/dbg.h src/os.h src/emu.h
+obj/sysbios.o: src/sysbios.c src/bus.h src/dbg.h src/os.h src/emu.h
 obj/codepage.o: src/codepage.c src/codepage.h src/dbg.h src/os.h src/env.h
-obj/cpu.o: src/cpu.c src/cpu.h src/dbg.h src/os.h src/dis.h src/emu.h
+obj/cpu.o: src/cpu.c src/bus.h src/cpu.h src/dbg.h src/os.h src/dis.h src/emu.h
 obj/dbg.o: src/dbg.c src/dbg.h src/os.h src/env.h src/version.h
 obj/dis.o: src/dis.c src/dis.h src/emu.h
 obj/dos.o: src/dos.c src/dos.h src/codepage.h src/dbg.h src/os.h \

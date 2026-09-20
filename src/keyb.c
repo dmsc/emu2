@@ -1,4 +1,5 @@
 #include "keyb.h"
+#include "bus.h"
 #include "codepage.h"
 #include "dbg.h"
 #include "emu.h"
@@ -486,7 +487,7 @@ int getch(int detect_brk)
     return ret;
 }
 
-void update_keyb(void)
+static void update_keyb(void)
 {
     // See if any key is available:
     if(tty_fd >= 0 && term_raw && !waiting_key && queued_key == -1)
@@ -498,7 +499,7 @@ static uint8_t portB_ctl = 0;
 static uint8_t keyb_command = 0;
 
 // Handle keyboard controller port reading
-uint8_t keyb_read_port(unsigned port)
+static uint8_t keyb_read_port(unsigned port)
 {
     if(queued_key == -1)
         kbhit();
@@ -515,7 +516,7 @@ uint8_t keyb_read_port(unsigned port)
 }
 
 // Handle keyboard controller port writes
-void keyb_write_port(unsigned port, uint8_t value)
+static void keyb_write_port(unsigned port, uint8_t value)
 {
     debug(debug_int, "keyboard write_port: %02X <- %02X\n", port, value);
     if(port == 0x60)
@@ -562,7 +563,7 @@ void keyb_write_port(unsigned port, uint8_t value)
     }
 }
 
-void keyb_handle_irq(void)
+static void keyb_handle_irq(void)
 {
     // The BIOS should read a key pressed here and add it to the keyboard buffer.
     int ptr = (memory[0x41C] - 0x1E) & 0x1F;
@@ -572,7 +573,7 @@ void keyb_handle_irq(void)
 }
 
 // BIOS keyboards handler
-void intr16(void)
+static void intr16(void)
 {
     debug(debug_int, "B-16%04X: BX=%04X\n", cpuGetAX(), cpuGetBX());
     unsigned ax = cpuGetAX();
@@ -603,3 +604,21 @@ void intr16(void)
         debug(debug_int, "UNHANDLED INT 16, AX=%04x\n", cpuGetAX());
     }
 }
+
+static const struct port_range keyb_ports[] = {
+    {0x60, 0x65, keyb_read_port, keyb_write_port}, // 8255 PPI
+    {0},
+};
+
+static const struct intr_entry keyb_intrs[] = {
+    {0x09, keyb_handle_irq}, // Keyboard IRQ
+    {0x16, intr16},          // KEYBOARD
+    {0},
+};
+
+const struct device dev_keyb = {
+    .name = "keyb",
+    .ports = keyb_ports,
+    .intrs = keyb_intrs,
+    .tick = update_keyb,
+};
