@@ -1,4 +1,5 @@
 #include "dos.h"
+#include "bus.h"
 #include "codepage.h"
 #include "dbg.h"
 #include "dosnames.h"
@@ -915,7 +916,7 @@ static int run_emulator(char *file, const char *prgname, char *cmdline, char *en
 }
 
 // DOS exit
-NORETURN void intr20(void)
+NORETURN static void intr20(void)
 {
     exit(0);
 }
@@ -1158,7 +1159,7 @@ static void intr21_debug(void)
 
 // DOS int 2f
 // Static set of functions used for DOS devices/extensions and TSR installation checks
-void intr2f(void)
+static void intr2f(void)
 {
     debug(debug_int, "D-2F%04X: BX=%04X\n", cpuGetAX(), cpuGetBX());
     unsigned ax = cpuGetAX();
@@ -1190,7 +1191,7 @@ void intr2f(void)
 }
 
 // DOS int 21
-void intr21(void)
+static void intr21(void)
 {
     // Check CP/M call, INT 21h from address 0x000C0
     if(cpuGetAddress(cpuGetStack(2), cpuGetStack(0)) == 0xC2)
@@ -2396,7 +2397,7 @@ void intr21(void)
 }
 
 // DOS int 22 - TERMINATE ADDRESS
-NORETURN void intr22(void)
+NORETURN static void intr22(void)
 {
     debug(debug_dos, "D-22: TERMINATE HANDLER CALLED\n");
     // If we reached here, we must terminate now
@@ -2695,12 +2696,12 @@ void init_dos(int argc, char **argv)
     cpuClrStartupFlag(cpuFlag_TF);
 }
 
-void intr28(void)
+static void intr28(void)
 {
     cpu_usleep(1); // TODO: process messages?
 }
 
-void intr29(void)
+static void intr29(void)
 {
     uint16_t ax = cpuGetAX();
     // Fast video output
@@ -2708,3 +2709,18 @@ void intr29(void)
     debug(debug_dos, "D-29:   fast console out  AX=%04X\n", ax);
     dos_putchar(ax & 0xFF, 1);
 }
+
+static const struct intr_entry dos_intrs[] = {
+    {0x20, intr20}, // Terminate program
+    {0x21, intr21}, // DOS services
+    {0x22, intr22}, // Terminate address
+    {0x28, intr28}, // DOS idle
+    {0x29, intr29}, // Fast console output
+    {0x2F, intr2f}, // Multiplex
+    {0},
+};
+
+const struct device dev_dos = {
+    .name = "dos",
+    .intrs = dos_intrs,
+};

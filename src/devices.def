@@ -1,0 +1,7 @@
+// List of emulated devices. The order here sets the order of device
+// init, of update functions and of port/interrupt dispatch.
+DEVICE(sysbios)
+DEVICE(timer)
+DEVICE(video)
+DEVICE(keyb)
+DEVICE(dos)

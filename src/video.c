@@ -1,4 +1,5 @@
 #include "video.h"
+#include "bus.h"
 #include "codepage.h"
 #include "dbg.h"
 #include "emu.h"
@@ -52,6 +53,7 @@ static uint16_t crtc_cursor_loc;
 
 // Forward
 static void term_goto_xy(unsigned x, unsigned y);
+static void check_screen(void);
 
 // Signal handler - terminal size changed
 // TODO: not used yet.
@@ -426,7 +428,7 @@ static void debug_screen(void)
 }
 
 // Compares current screen with memory data
-void check_screen(void)
+static void check_screen(void)
 {
     // Exit if not in video mode
     if(!video_initialized)
@@ -641,7 +643,7 @@ void video_putch(char ch)
 }
 
 // VIDEO int
-void intr10(void)
+static void intr10(void)
 {
     debug(debug_int, "V-10%04X: BX=%04X\n", cpuGetAX(), cpuGetBX());
     debug(debug_video, "V-10%04X: BX=%04X CX=%04X DX=%04X\n", cpuGetAX(), cpuGetBX(),
@@ -923,7 +925,7 @@ void intr10(void)
 // CRTC port emulation, some software use it to fix "snow" in CGA modes.
 static uint8_t crtc_port;
 
-uint8_t video_crtc_read(int port)
+static uint8_t video_crtc_read(unsigned port)
 {
     if(port & 1)
     {
@@ -938,7 +940,7 @@ uint8_t video_crtc_read(int port)
         return crtc_port;
 }
 
-void video_crtc_write(int port, uint8_t value)
+static void video_crtc_write(unsigned port, uint8_t value)
 {
     if(port & 1)
     {
@@ -956,3 +958,29 @@ int video_get_col(void)
 {
     return vid_posx[vid_page];
 }
+
+// CGA status register
+static uint8_t video_status_read(unsigned port)
+{
+    static int retrace = 0;
+    retrace++;
+    return (retrace >> 1) & 0x09;
+}
+
+static const struct port_range video_ports[] = {
+    {0x3DA, 0x3DA, video_status_read, 0},              // CGA status register
+    {0x3D4, 0x3D5, video_crtc_read, video_crtc_write}, // CRTC
+    {0},
+};
+
+static const struct intr_entry video_intrs[] = {
+    {0x10, intr10}, // VIDEO
+    {0},
+};
+
+const struct device dev_video = {
+    .name = "video",
+    .ports = video_ports,
+    .intrs = video_intrs,
+    .tick = check_screen,
+};
