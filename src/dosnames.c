@@ -327,6 +327,45 @@ static void str_lcase(char *str)
             *str = *str + ('a' - 'A');
 }
 
+// Truncates an over-length DOS filename to 8.3 format for lookup fallback.
+// Returns 1 if truncated into out, or 0 if not applicable.
+static int dos_truncate_8_3(char out[13], const char *name)
+{
+    if(!name[0] || name[0] == '.')
+        return 0;
+
+    const char *dot = 0;
+    for(const char *s = name; *s; s++)
+    {
+        if(*s == '*' || *s == '?')
+            return 0;
+        if(*s == '.')
+        {
+            if(dot)
+                return 0;
+            dot = s;
+        }
+    }
+
+    size_t base_len = dot ? (size_t)(dot - name) : strlen(name);
+    size_t ext_len = dot ? strlen(dot + 1) : 0;
+    if(base_len <= 8 && ext_len <= 3)
+        return 0;
+
+    size_t copy_base = base_len > 8 ? 8 : base_len;
+    memcpy(out, name, copy_base);
+    size_t pos = copy_base;
+    if(dot && ext_len > 0)
+    {
+        size_t copy_ext = ext_len > 3 ? 3 : ext_len;
+        out[pos++] = '.';
+        memcpy(out + pos, dot + 1, copy_ext);
+        pos += copy_ext;
+    }
+    out[pos] = 0;
+    return 1;
+}
+
 ////////////////////////////////////////////////////////////////////
 // Converts a DOS filename to Unix filename, at the given path
 static char *dos_unix_name(const char *path, const char *dosN, int force)
@@ -358,8 +397,10 @@ static char *dos_unix_name(const char *path, const char *dosN, int force)
     str_lcase(ret + strlen(bpath));
     if(0 == stat(ret, &st))
         return ret;
-    // Finally, do a full directory search
-    struct dos_file_list *dl = dos_read_dir(bpath, dosN, 0, 1);
+    // Finally, do a full directory search (truncating over-length names to 8.3)
+    char shortname[13];
+    const char *search = dos_truncate_8_3(shortname, dosN) ? shortname : dosN;
+    struct dos_file_list *dl = dos_read_dir(bpath, search, 0, 1);
     if(!dl || !dl->unixname)
     {
         // The filename does not exists, returns the lowercase version
