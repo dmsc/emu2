@@ -124,7 +124,7 @@ static int dos_close_file(int h)
 
 static void create_dir(void)
 {
-    char *fname = dos_unix_path(cpuGetAddrDS(cpuGetDX()), 1, 0);
+    char *fname = dos_unix_path(cpuGetAddrDS(cpuGetDX()), DOS_PATH_FORCE, 0);
     debug(debug_dos, "\tmkdir '%s' ", fname);
     if(0 != mkdir(fname, 0777))
     {
@@ -152,7 +152,7 @@ static void create_dir(void)
 
 static void remove_dir(void)
 {
-    char *fname = dos_unix_path(cpuGetAddrDS(cpuGetDX()), 1, 0);
+    char *fname = dos_unix_path(cpuGetAddrDS(cpuGetDX()), DOS_PATH_FORCE, 0);
     debug(debug_dos, "\trmdir '%s' ", fname);
     if(0 != rmdir(fname))
     {
@@ -186,7 +186,9 @@ static int dos_open_file(int create, int access_mode, int name_addr)
         cpuSetFlag(cpuFlag_CF);
         return 0;
     }
-    char *fname = dos_unix_path(name_addr, create, append_path());
+    int pflags = create ? DOS_PATH_FORCE
+                        : ((access_mode & 7) == 0 ? DOS_PATH_TRUNC : DOS_PATH_EXIST);
+    char *fname = dos_unix_path(name_addr, pflags, append_path());
     if(!memory[name_addr] || !fname)
     {
         debug(debug_dos, "\t(file not found)\n");
@@ -482,7 +484,8 @@ static void intr21_43(void)
     if(al == 0 || al == 1)
     {
         // Get path
-        char *fname = dos_unix_path(dname, 0, append_path());
+        int pflags = (al == 0) ? DOS_PATH_TRUNC : DOS_PATH_EXIST;
+        char *fname = dos_unix_path(dname, pflags, append_path());
         if(!fname)
         {
             debug(debug_dos, "\t(file not found)\n");
@@ -1802,7 +1805,8 @@ void intr21(void)
     }
     case 0x41: // UNLINK
     {
-        char *fname = dos_unix_path(cpuGetAddrDS(cpuGetDX()), 0, append_path());
+        char *fname = dos_unix_path(cpuGetAddrDS(cpuGetDX()), DOS_PATH_EXIST,
+                                    append_path());
         if(!fname)
         {
             debug(debug_dos, "\t(file not found)\n");
@@ -2045,7 +2049,7 @@ void intr21(void)
     }
     case 0x4B: // EXEC
     {
-        char *fname = dos_unix_path(cpuGetAddrDS(cpuGetDX()), 0, 0);
+        char *fname = dos_unix_path(cpuGetAddrDS(cpuGetDX()), DOS_PATH_TRUNC, 0);
         if(!fname)
         {
             debug(debug_dos, "\texec error, file not found\n");
@@ -2199,7 +2203,7 @@ void intr21(void)
     }
     case 0x56: // RENAME
     {
-        char *fname1 = dos_unix_path(cpuGetAddrDS(cpuGetDX()), 0, 0);
+        char *fname1 = dos_unix_path(cpuGetAddrDS(cpuGetDX()), DOS_PATH_EXIST, 0);
         if(!fname1)
         {
             debug(debug_dos, "\t(file not found)\n");
@@ -2208,7 +2212,7 @@ void intr21(void)
             cpuSetFlag(cpuFlag_CF);
             break;
         }
-        char *fname2 = dos_unix_path(cpuGetAddrES(cpuGetDI()), 1, 0);
+        char *fname2 = dos_unix_path(cpuGetAddrES(cpuGetDI()), DOS_PATH_FORCE, 0);
         if(!fname2)
         {
             free(fname1);

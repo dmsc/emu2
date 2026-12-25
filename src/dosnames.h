@@ -6,12 +6,20 @@
 
 #include <stdint.h>
 
+// Flags for dos_unix_path
+#define DOS_PATH_EXIST 0 // File must exist
+#define DOS_PATH_FORCE 1 // Return lowercase path if file does not exist
+#define DOS_PATH_TRUNC 2 // Fall back to 8.3 truncation for existing 8.3 files
+
 // Converts a DOS full path to equivalent Unix filename
 // If the file exists, returns the name of the file.
-// If the file does not exists, and "force" is true, returns the possible lowercase name.
-// If the file does not exists, and "force" is false, returns null, but if append is not
-// null the search is retried searching inside the append paths.
-char *dos_unix_path(int addr, int force, const char *append);
+// If the file does not exist and DOS_PATH_FORCE is set, returns the possible lowercase
+// name.
+// If the file does not exist and DOS_PATH_FORCE is not set, returns null, but if append
+// is not null the search is retried searching inside the append paths.
+// If DOS_PATH_TRUNC is set (without DOS_PATH_FORCE), over-length components fall back to
+// matching existing genuine 8.3 entries.
+char *dos_unix_path(int addr, int flags, const char *append);
 
 // Converts a DOS FCB file name to equivalent Unix filename
 // If the file exists, returns the name of the file.

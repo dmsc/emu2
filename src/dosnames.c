@@ -327,10 +327,51 @@ static void str_lcase(char *str)
             *str = *str + ('a' - 'A');
 }
 
+// Truncates an over-length DOS filename to 8.3 format for lookup fallback.
+// Returns 1 if truncated into out, or 0 if not applicable.
+static int dos_truncate_8_3(char out[13], const char *name)
+{
+    if(!name[0] || name[0] == '.')
+        return 0;
+
+    const char *dot = 0;
+    for(const char *s = name; *s; s++)
+    {
+        if(*s == '*' || *s == '?')
+            return 0;
+        if(*s == '.')
+        {
+            if(dot)
+                return 0;
+            dot = s;
+        }
+    }
+
+    size_t base_len = dot ? (size_t)(dot - name) : strlen(name);
+    size_t ext_len = dot ? strlen(dot + 1) : 0;
+    if(base_len <= 8 && ext_len <= 3)
+        return 0;
+
+    size_t copy_base = base_len > 8 ? 8 : base_len;
+    memcpy(out, name, copy_base);
+    size_t pos = copy_base;
+    if(dot && ext_len > 0)
+    {
+        size_t copy_ext = ext_len > 3 ? 3 : ext_len;
+        out[pos++] = '.';
+        memcpy(out + pos, dot + 1, copy_ext);
+        pos += copy_ext;
+    }
+    out[pos] = 0;
+    return 1;
+}
+
 ////////////////////////////////////////////////////////////////////
 // Converts a DOS filename to Unix filename, at the given path
-static char *dos_unix_name(const char *path, const char *dosN, int force)
+static char *dos_unix_name(const char *path, const char *dosN, int flags)
 {
+    int force = flags & DOS_PATH_FORCE;
+    int trunc = (flags & DOS_PATH_TRUNC) && !force;
     // First, try the name as given:
     struct stat st;
     const char *bpath = strcmp(path, "/") ? path : "";
@@ -358,7 +399,28 @@ static char *dos_unix_name(const char *path, const char *dosN, int force)
     str_lcase(ret + strlen(bpath));
     if(0 == stat(ret, &st))
         return ret;
-    // Finally, do a full directory search
+    // Finally, do a full directory search.
+    // On read-only lookups, fall back to matching genuine 8.3 entries on disk.
+    char shortname[13];
+    if(trunc && dos_truncate_8_3(shortname, dosN))
+    {
+        struct dos_file_list *dl = dos_read_dir(bpath, shortname, 0, 1);
+        for(struct dos_file_list *d = dl; d && d->unixname; d++)
+        {
+            const char *slash = strrchr(d->unixname, '/');
+            const char *base = slash ? slash + 1 : d->unixname;
+            if(!strcasecmp(base, shortname))
+            {
+                free(ret);
+                ret = strdup(d->unixname);
+                dos_free_file_list(dl);
+                return ret;
+            }
+        }
+        dos_free_file_list(dl);
+        free(ret);
+        return 0;
+    }
     struct dos_file_list *dl = dos_read_dir(bpath, dosN, 0, 1);
     if(!dl || !dl->unixname)
     {
@@ -392,22 +454,22 @@ static const char *get_last_separator(const char *path)
 
 // Recursive conversion, convert the first component and adds to the
 // already converted.
-static char *dos_unix_path_rec(const char *upath, const char *dospath, int force)
+static char *dos_unix_path_rec(const char *upath, const char *dospath, int flags)
 {
     // Search for last '\' or '/'
     const char *p = get_last_separator(dospath);
     if(!p)
     {
         // No more subdirs, convert filename
-        return dos_unix_name(upath, dospath, force);
+        return dos_unix_name(upath, dospath, flags);
     }
     char *part1 = strndup(dospath, p - dospath);
     char *part2 = strdup(p + 1);
-    char *path = dos_unix_path_rec(upath, part1, force);
+    char *path = dos_unix_path_rec(upath, part1, flags);
     char *ret = 0;
     if(path)
     {
-        ret = dos_unix_name(path, part2, force);
+        ret = dos_unix_name(path, part2, flags);
         free(path);
     }
     free(part1);
@@ -552,7 +614,7 @@ int dos_change_cwd(char *path)
     debug(debug_dos, "\tchdir '%s'\n", path);
     int drive = dos_path_normalize(path, 63);
     // Check if path exists
-    char *fname = dos_unix_path_rec(get_base_path(drive), path, 0);
+    char *fname = dos_unix_path_rec(get_base_path(drive), path, DOS_PATH_EXIST);
     if(!fname)
         return 1;
     struct stat st;
@@ -571,18 +633,18 @@ int dos_change_dir(int addr)
     return dos_change_cwd(getstr(addr, 63));
 }
 
-static char *dos_unix_path_base(char *path, int force)
+static char *dos_unix_path_base(char *path, int flags)
 {
     // Normalize
     int drive = dos_path_normalize(path, 63);
     // Get UNIX base path:
     const char *base = get_base_path(drive);
     // Adds CWD if path is not absolute
-    return dos_unix_path_rec(base, path, force);
+    return dos_unix_path_rec(base, path, flags);
 }
 
 // Search a file in each possible "append" path component
-static char *search_append_path(char *path, const char *append)
+static char *search_append_path(char *path, const char *append, int flags)
 {
     // Now we concatenate each of the append paths:
     while(*append)
@@ -602,7 +664,8 @@ static char *search_append_path(char *path, const char *append)
             if(snprintf(full_path, 64, "%.*s\\%s", (int)(append - p), p, path) < 64)
             {
                 debug(debug_dos, "\tconvert dos path '%s'\n", full_path);
-                char *result = dos_unix_path_base(full_path, 0);
+                int aflags = (flags & DOS_PATH_FORCE) ? DOS_PATH_EXIST : flags;
+                char *result = dos_unix_path_base(full_path, aflags);
                 if(result)
                     return result;
             }
@@ -612,7 +675,7 @@ static char *search_append_path(char *path, const char *append)
 }
 
 // Converts a DOS full path to equivalent Unix filename
-char *dos_unix_path(int addr, int force, const char *append)
+char *dos_unix_path(int addr, int flags, const char *append)
 {
     char *path = getstr(addr, 63);
     debug(debug_dos, "\tconvert dos path '%s'\n", path);
@@ -622,7 +685,7 @@ char *dos_unix_path(int addr, int force, const char *append)
     if(*path && (!strcasecmp(path, "CON") || !strcasecmp(path + 1, ":CON")))
         return strdup("/dev/tty");
     // Try to convert
-    char *result = dos_unix_path_base(path, force);
+    char *result = dos_unix_path_base(path, flags);
     // Be done if the path is found, or no append.
     if(result || !append)
         return result;
@@ -630,7 +693,7 @@ char *dos_unix_path(int addr, int force, const char *append)
     path = getstr(addr, 63);
     if(!char_valid(path[0]) || (path[1] == ':' && !char_valid(path[2])))
         return result;
-    return search_append_path(path, append);
+    return search_append_path(path, append, flags);
 }
 
 // Converts a FCB path to equivalent Unix filename
@@ -679,13 +742,13 @@ char *dos_unix_path_fcb(int addr, int force, const char *append)
     // Get UNIX base path:
     const char *base = get_base_path(drive);
     // Adds CWD if path is not absolute
-    char *result = dos_unix_path_rec(base, path, force);
+    char *result = dos_unix_path_rec(base, path, force ? DOS_PATH_FORCE : DOS_PATH_EXIST);
     // Be done if the path is found, or no append.
     if(result || !append)
         return result;
 
     // Now, try append paths - using full path resolution
-    return search_append_path(filename, append);
+    return search_append_path(filename, append, DOS_PATH_EXIST);
 }
 
 ////////////////////////////////////////////////////////////////////
@@ -717,7 +780,7 @@ static struct dos_file_list *find_first_file(char *fspec, int label, int dirs)
 
 struct dos_file_list *dos_find_first_file(int addr, int label, int dirs)
 {
-    return find_first_file(dos_unix_path(addr, 1, 0), label, dirs ? 2 : 0);
+    return find_first_file(dos_unix_path(addr, DOS_PATH_FORCE, 0), label, dirs ? 2 : 0);
 }
 
 struct dos_file_list *dos_find_first_file_fcb(int addr, int label)
