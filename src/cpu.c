@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include "bus.h"
 #include "cpu.h"
 #include "dbg.h"
 #include "dis.h"
@@ -44,23 +45,31 @@ static uint16_t irq_mask; // IRQs pending
 
 static uint8_t GetMemAbsB(uint32_t addr)
 {
+    if((addr & 0xFFFFF) >= bus_mem_lo && (addr & 0xFFFFF) <= bus_mem_hi)
+        bus_mem_read(addr & 0xFFFFF, 1);
     return memory[addr & 0xFFFFF];
 }
 
 static uint16_t GetMemAbsW(uint32_t addr)
 {
+    if((addr & 0xFFFFF) >= bus_mem_lo && (addr & 0xFFFFF) <= bus_mem_hi)
+        bus_mem_read(addr & 0xFFFFF, 2);
     return memory[addr & 0xFFFFF] + 256 * memory[(addr + 1) & 0xFFFFF];
 }
 
 static void SetMemAbsB(uint32_t addr, uint8_t val)
 {
     memory[0xFFFFF & addr] = val;
+    if((addr & 0xFFFFF) >= bus_mem_lo && (addr & 0xFFFFF) <= bus_mem_hi)
+        bus_mem_write(addr & 0xFFFFF, 1);
 }
 
 static void SetMemAbsW(uint32_t addr, uint16_t x)
 {
     memory[addr & 0xFFFFF] = x;
     memory[(addr + 1) & 0xFFFFF] = x >> 8;
+    if((addr & 0xFFFFF) >= bus_mem_lo && (addr & 0xFFFFF) <= bus_mem_hi)
+        bus_mem_write(addr & 0xFFFFF, 2);
 }
 
 static void SetMemB(uint16_t seg, uint16_t off, uint8_t val)

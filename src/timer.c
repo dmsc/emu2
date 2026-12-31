@@ -1,5 +1,6 @@
 
 #include "timer.h"
+#include "bus.h"
 #include "dbg.h"
 #include "emu.h"
 
@@ -106,7 +107,7 @@ static uint16_t get_actual_timer(struct i8253_timer *t)
 }
 
 // Implement reading/writing to timer ports
-uint8_t port_timer_read(uint16_t port)
+static uint8_t port_timer_read(unsigned port)
 {
     int tnum = port & 0x03;
     if(tnum == 3)
@@ -152,7 +153,7 @@ uint8_t port_timer_read(uint16_t port)
     return ret;
 }
 
-void port_timer_write(uint16_t port, uint8_t val)
+static void port_timer_write(unsigned port, uint8_t val)
 {
     int tnum = port & 0x03;
     if(tnum == 3)
@@ -248,7 +249,7 @@ static uint16_t bcd(uint16_t v, int digits)
 }
 
 // BIOS TIMER
-void intr1A(void)
+static void intr1A(void)
 {
     debug(debug_int, "B-1A%04X: BX=%04X\n", cpuGetAX(), cpuGetBX());
     unsigned ax = cpuGetAX();
@@ -299,3 +300,24 @@ void intr1A(void)
         break;
     }
 }
+
+// Timer interrupt - nothing to do
+static void intr08(void) {}
+
+static const struct port_range timer_ports[] = {
+    {0x40, 0x43, port_timer_read, port_timer_write}, // 8253 timer
+    {0},
+};
+
+static const struct intr_entry timer_intrs[] = {
+    {0x08, intr08}, // Timer IRQ
+    {0x1A, intr1A}, // TIME
+    {0},
+};
+
+const struct device dev_timer = {
+    .name = "timer",
+    .ports = timer_ports,
+    .intrs = timer_intrs,
+    .tick = update_timer,
+};
